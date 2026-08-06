@@ -38,7 +38,8 @@ test("OpenAI-compatible non-stream and stream responses", async (t) => {
   const models = await worker.fetch(new Request("https://worker.test/v1/models"));
   assert.equal(models.status, 200);
   assert.equal(models.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual((await models.json()).data.map(({ id, name }) => ({ id, name })), [
+  const modelList = (await models.json()).data.map(({ id, name }) => ({ id, name }));
+  assert.deepEqual(modelList, [
     { id: "alpha", name: "Alpha" },
     { id: "beta", name: "Beta" },
   ]);
@@ -79,4 +80,36 @@ test("OpenAI-compatible non-stream and stream responses", async (t) => {
   const stream = await call(true);
   assert.equal(stream.headers.get("Content-Type"), "text/event-stream");
   assert.equal(await stream.text(), chunks);
+});
+
+test("discovers models from RSC inline chunk references", async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  // HTML has <script src> for webpack+playground, but model data is in a chunk
+  // referenced only via inline RSC payload (self.__next_f.push)
+  const html = [
+    '<script src="/_next/static/chunks/webpack-abc.js"></script>',
+    '<script src="/_next/static/chunks/playground.js"></script>',
+    '<script>self.__next_f.push([1,"5:I[17807,[\\"6065\\",\\"static/chunks/6065-512c997223ffa9b8.js\\"]"])</script>',
+  ].join("");
+  const modelChunk = 'x.d(n,{models:()=>M});let g={id:"gpt-5",name:"GPT 5",logo:"x"},d={id:"deepseek",name:"DeepSeek",logo:"x"},M=[g,d]';
+  const playgroundChunk = "const pick=y.models.find(m=>m.id===val)";
+
+  globalThis.fetch = async (url) => {
+    const href = String(url);
+    if (href === "https://jatevo.ai/playground") return new Response(html);
+    if (href.includes("webpack-abc.js")) return new Response("");
+    if (href.includes("playground.js")) return new Response(playgroundChunk);
+    if (href.includes("6065-512c997223ffa9b8.js")) return new Response(modelChunk);
+    return new Response("", { status: 404 });
+  };
+
+  const res = await worker.fetch(new Request("https://worker.test/v1/models"));
+  assert.equal(res.status, 200);
+  const data = (await res.json()).data;
+  assert.deepEqual(data.map(({ id, name }) => ({ id, name })), [
+    { id: "gpt-5", name: "GPT 5" },
+    { id: "deepseek", name: "DeepSeek" },
+  ]);
 });

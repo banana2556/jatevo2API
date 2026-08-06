@@ -52,25 +52,34 @@ export function parsePlaygroundModels(sources) {
   throw new Error("Could not find the playground model list.");
 }
 
+async function fetchSource(url) {
+  try {
+    const r = await fetch(url, { headers: { Referer: PLAYGROUND_URL } });
+    return r.ok ? r.text() : "";
+  } catch { return ""; }
+}
+
 async function getPlaygroundModels() {
   const page = await fetch(PLAYGROUND_URL, { cache: "no-store", headers: { Accept: "text/html" } });
   if (!page.ok) throw new Error(`Playground HTTP ${page.status}`);
 
   const html = await page.text();
-  const scripts = [...new Set([...html.matchAll(/<script[^>]+src="([^"]+\.js(?:\?[^"]*)?)"/g)]
-    .map((match) => new URL(match[1], PLAYGROUND_URL))
-    .filter((url) => url.origin === new URL(PLAYGROUND_URL).origin && url.pathname.startsWith("/_next/static/chunks/"))
-    .map(String))].slice(0, 40);
-  if (!scripts.length) throw new Error("Playground scripts were not found.");
-
-  const sources = await Promise.all(scripts.map(async (url) => {
+  const origin = new URL(PLAYGROUND_URL).origin;
+  const chunkUrls = new Set();
+  // 1) <script src="...chunks/..."> tags (original approach)
+  for (const [, src] of html.matchAll(/<script[^>]+src="([^"]+\.js(?:\?[^"]*)?)"/g)) {
     try {
-      const response = await fetch(url, { headers: { Referer: PLAYGROUND_URL } });
-      return response.ok ? response.text() : "";
-    } catch {
-      return "";
-    }
-  }));
+      const u = new URL(src, PLAYGROUND_URL);
+      if (u.origin === origin && u.pathname.includes("/static/chunks/")) chunkUrls.add(u.href);
+    } catch {}
+  }
+  // 2) RSC inline payloads: "static/chunks/xxx-hash.js" (lazy-loaded chunks)
+  for (const [, path] of html.matchAll(/static\/chunks\/((?:[\w./-]+\/)?[\w.]+-[a-f0-9]{8,}\.js)/g)) {
+    chunkUrls.add(`${origin}/_next/static/chunks/${path}`);
+  }
+  const scripts = [...chunkUrls].slice(0, 80);
+  if (!scripts.length) throw new Error("Playground scripts were not found.");
+  const sources = await Promise.all(scripts.map(fetchSource));
 
   return parsePlaygroundModels(sources);
 }
