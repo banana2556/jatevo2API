@@ -35,18 +35,34 @@ export function parsePlaygroundModels(sources) {
       const exported = new RegExp(`(?:[{,])${escapeRegExp(property)}:\\(\\)=>([A-Za-z_$][\\w$]*)`).exec(source);
       if (!exported) continue;
 
-      const array = new RegExp(`(?:\\blet\\s+|,)${escapeRegExp(exported[1])}=\\[([A-Za-z_$][\\w$]*(?:,[A-Za-z_$][\\w$]*)*)\\]`).exec(source);
-      if (!array) continue;
+      // Match the array assigned to the exported variable, allowing inline objects and variable refs
+      const arrayStart = new RegExp(`(?:\\blet\\s+|,)${escapeRegExp(exported[1])}=\\[`).exec(source);
+      if (!arrayStart) continue;
+      // Extract balanced bracket content
+      const start = arrayStart.index + arrayStart[0].length;
+      let depth = 1, end = start;
+      while (end < source.length && depth > 0) {
+        if (source[end] === "[") depth++;
+        else if (source[end] === "]") depth--;
+        end++;
+      }
+      if (depth !== 0) continue;
+      const arrayContent = source.slice(start, end - 1);
 
-      const symbols = array[1].split(",");
-      const models = symbols.map((symbol) => {
-        const object = new RegExp(`(?:\\blet\\s+|,)${escapeRegExp(symbol)}=\\{([^{}]+)\\}`).exec(source)?.[1];
-        const id = object?.match(/\bid:"((?:\\.|[^"\\])*)"/)?.[1];
-        const name = object?.match(/\bname:"((?:\\.|[^"\\])*)"/)?.[1];
-        return id && name ? { id: JSON.parse(`"${id}"`), name: JSON.parse(`"${name}"`) } : null;
-      }).filter(Boolean);
+      // Split array elements: either variable refs or inline {…} objects
+      const models = [];
+      const elementRe = /([A-Za-z_$][\w$]*)|\{([^{}]+)\}/g;
+      for (const [, varName, inlineObj] of arrayContent.matchAll(elementRe)) {
+        let objText = inlineObj;
+        if (varName) {
+          objText = new RegExp(`(?:\\blet\\s+|,)${escapeRegExp(varName)}=\\{([^{}]+)\\}`).exec(source)?.[1];
+        }
+        const id = objText?.match(/\bid:"((?:\\.|[^"\\])*)"/)?.[1];
+        const name = objText?.match(/\bname:"((?:\\.|[^"\\])*)"/)?.[1];
+        if (id && name) models.push({ id: JSON.parse(`"${id}"`), name: JSON.parse(`"${name}"`) });
+      }
 
-      if (models.length === symbols.length) return models;
+      if (models.length > 0) return models;
     }
   }
   throw new Error("Could not find the playground model list.");

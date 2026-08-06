@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import worker from "../src/index.js";
+import worker, { parsePlaygroundModels } from "../src/index.js";
 
 test("OpenAI-compatible non-stream and stream responses", async (t) => {
   const originalFetch = globalThis.fetch;
@@ -111,5 +111,19 @@ test("discovers models from RSC inline chunk references", async (t) => {
   assert.deepEqual(data.map(({ id, name }) => ({ id, name })), [
     { id: "gpt-5", name: "GPT 5" },
     { id: "deepseek", name: "DeepSeek" },
+  ]);
+});
+
+test("parsePlaygroundModels handles inline objects mixed with variable refs", () => {
+  const source = [
+    'x.d(n,{dZ:()=>C});',
+    'let t={id:"alpha",name:"Alpha",logo:"x"};',
+    ',C=[{id:"inline-one",name:"Inline One",logo:"x"},t]',
+  ].join("");
+  const finder = "const s=y.dZ.find(m=>m.id===val)";
+  const result = parsePlaygroundModels([source, finder]);
+  assert.deepEqual(result, [
+    { id: "inline-one", name: "Inline One" },
+    { id: "alpha", name: "Alpha" },
   ]);
 });
