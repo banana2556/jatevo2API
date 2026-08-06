@@ -137,7 +137,7 @@ function normalizeRequest(body) {
     throw new Error("At least one user or assistant message is required.");
   }
 
-  const maxTokens = body.max_tokens ?? body.max_completion_tokens ?? body.maxTokens ?? 1024;
+  const maxTokens = body.max_tokens ?? body.max_completion_tokens ?? body.maxTokens ?? 32768;
   if (!Number.isInteger(maxTokens) || maxTokens < 1) {
     throw new Error("max_tokens must be a positive integer.");
   }
